@@ -1,0 +1,190 @@
+name: Deploy Social_AI_Agent Dev with Rollback and Clean Git
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Stage to run"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - stash_and_pull
+          - install_dependencies
+          - restart_service
+          - health_check
+
+  push:
+    branches:
+      - dev
+
+env:
+  HOST: 54.255.241.88
+  USER: ubuntu
+  PROJECT_DIR: /home/ubuntu/social_ai_agent_backend
+
+jobs:
+  deploy:
+    name: Full Deploy with Rollback
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event.inputs.stage == 'all'
+    steps:
+      - name: Deploy and Restart Service
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ env.HOST }}
+          username: ${{ env.USER }}
+          key: ${{ secrets.PIPELINE_KEY_SECRET }}
+          envs: PROJECT_DIR
+          script: |
+            set -e
+            echo "📂 Current dir: $(pwd)"
+            echo "🏷️ Project dir: $PROJECT_DIR"
+
+            if [ ! -d "$PROJECT_DIR/.git" ]; then
+              echo "❌ ERROR: $PROJECT_DIR/.git does not exist or is inaccessible."
+              exit 1
+            fi
+
+            cd $PROJECT_DIR
+
+            echo "💾 Saving current commit for rollback..."
+            PREVIOUS_COMMIT=$(git rev-parse HEAD)
+            echo $PREVIOUS_COMMIT > PREVIOUS_COMMIT_HASH
+
+            echo "🧹 Checking for uncommitted changes..."
+            if [[ -n $(git status --porcelain) ]]; then
+              echo "⚠️ Stashing local changes..."
+              git stash
+            fi
+
+            echo "🔄 Pulling latest dev..."
+            git fetch origin dev
+            git checkout dev
+            echo "🧹 Cleaning untracked files before pull..."
+            git clean -fd
+            git pull origin dev
+
+            echo "🐍 Activating virtualenv..."
+            source venv/bin/activate
+
+            echo "📦 Installing dependencies..."
+            pip install -r requirements.txt
+
+            echo "🚀 Restarting service..."
+            sudo systemctl restart social_ai_backend
+
+            echo "⏳ Checking service health..."
+            sleep 5
+
+            if sudo systemctl is-active --quiet social_ai_backend; then
+              echo "✅ Service is healthy. Deployment succeeded."
+            else
+              echo "❌ Service failed! Rolling back..."
+              PREVIOUS_COMMIT=$(cat PREVIOUS_COMMIT_HASH)
+              git reset --hard $PREVIOUS_COMMIT
+              sudo systemctl restart social_ai_backend
+              echo "🔙 Rolled back to $PREVIOUS_COMMIT"
+              exit 1
+            fi
+
+  stash_and_pull:
+    name: Stash and Pull Latest Dev
+    runs-on: ubuntu-latest
+    if: github.event.inputs.stage == 'stash_and_pull'
+    steps:
+      - uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ env.HOST }}
+          username: ${{ env.USER }}
+          key: ${{ secrets.PIPELINE_KEY_SECRET }}
+          envs: PROJECT_DIR
+          script: |
+            set -e
+            echo "🏷️ Project dir: $PROJECT_DIR"
+            cd $PROJECT_DIR
+
+            echo "💾 Saving current commit for rollback..."
+            PREVIOUS_COMMIT=$(git rev-parse HEAD)
+            echo $PREVIOUS_COMMIT > PREVIOUS_COMMIT_HASH
+
+            echo "🧹 Checking for uncommitted changes..."
+            if [[ -n $(git status --porcelain) ]]; then
+              echo "⚠️ Stashing local changes..."
+              git stash
+            fi
+
+            echo "🔄 Pulling latest dev..."
+            git fetch origin dev
+            git checkout dev
+            echo "🧹 Cleaning untracked files before pull..."
+            git clean -fd
+            git pull origin dev
+
+  install_dependencies:
+    name: Install Dependencies
+    runs-on: ubuntu-latest
+    if: github.event.inputs.stage == 'install_dependencies'
+    steps:
+      - uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ env.HOST }}
+          username: ${{ env.USER }}
+          key: ${{ secrets.PIPELINE_KEY_SECRET }}
+          envs: PROJECT_DIR
+          script: |
+            set -e
+            echo "🏷️ Project dir: $PROJECT_DIR"
+            cd $PROJECT_DIR
+
+            echo "🐍 Activating virtualenv..."
+            source venv/bin/activate
+
+            echo "📦 Installing dependencies..."
+            pip install -r requirements.txt
+
+  restart_service:
+    name: Restart FastAPI Service
+    runs-on: ubuntu-latest
+    if: github.event.inputs.stage == 'restart_service'
+    steps:
+      - uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ env.HOST }}
+          username: ${{ env.USER }}
+          key: ${{ secrets.PIPELINE_KEY_SECRET }}
+          envs: PROJECT_DIR
+          script: |
+            set -e
+            echo "🏷️ Project dir: $PROJECT_DIR"
+            cd $PROJECT_DIR
+
+            echo "🚀 Restarting service..."
+            sudo systemctl restart social_ai_backend
+
+  health_check:
+    name: Health Check Service
+    runs-on: ubuntu-latest
+    if: github.event.inputs.stage == 'health_check'
+    steps:
+      - uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ env.HOST }}
+          username: ${{ env.USER }}
+          key: ${{ secrets.PIPELINE_KEY_SECRET }}
+          envs: PROJECT_DIR
+          script: |
+            set -e
+            echo "🏷️ Project dir: $PROJECT_DIR"
+            cd $PROJECT_DIR
+
+            echo "⏳ Checking service health..."
+            sleep 5
+
+            if sudo systemctl is-active --quiet social_ai_backend; then
+              echo "✅ Service is healthy."
+            else
+              echo "❌ Service is down!"
+              exit 1
+            fi
